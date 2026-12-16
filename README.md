@@ -2,6 +2,8 @@
 
 Bubble-popping arcade game with PS5 controller support.
 
+**[▶ Play online](https://barkinspider.github.io/bubble/bubble.html)**
+
 Part of the [Chateau Lake game collection](http://oracle.inetd.com/GAMES/) — coded by Qwen4 on a home PC using Basalt and Strata.
 
 ## Run
