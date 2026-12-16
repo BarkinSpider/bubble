@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script type="module">import { injectIntoGlobalHook } from "/@react-refresh";
+injectIntoGlobalHook(window);
+window.$RefreshReg$ = () => {};
+window.$RefreshSig$ = () => (type) => type;</script>
+
+  <script type="module" src="/@vite/client"></script>
+
+<meta charset="UTF-8">
+<title>Bubble Pop — PS5 Controller Edition</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    background: radial-gradient(ellipse at 50% 30%, #1b2a4a 0%, #0b1020 70%, #05070f 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    color: #cfe3ff;
+    overflow: hidden;
+  }
+  #wrap {
+    position: relative;
+    width: 800px;
+    height: 600px;
+    border-radius: 16px;
+    box-shadow: 0 0 60px rgba(80,140,255,.25), inset 0 0 40px rgba(0,0,0,.5);
+    overflow: hidden;
+  }
+  canvas { display: block; width: 800px; height: 600px; }
+  #hud {
+    position: absolute;
+    top: 12px; left: 16px;
+    font-size: 20px;
+    font-weight: 600;
+    text-shadow: 0 0 8px rgba(100,180,255,.8);
+    pointer-events: none;
+    user-select: none;
+    line-height: 1.5;
+  }
+  #hud .escapes { color: #ffb0b8; text-shadow: 0 0 8px rgba(255,90,110,.8); }
+  #hud .escapes.warn { color: #ff5566; animation: blink .5s infinite alternate; }
+  @keyframes blink { from { opacity: 1; } to { opacity: .4; } }
+  #status {
+    position: absolute;
+    top: 12px; right: 16px;
+    font-size: 14px;
+    text-align: right;
+    opacity: .85;
+    pointer-events: none;
+    user-select: none;
+  }
+  .dot {
+    display: inline-block;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    margin-right: 6px;
+    background: #ff5566;
+    box-shadow: 0 0 8px #ff5566;
+    vertical-align: middle;
+  }
+  .dot.on { background: #4dff88; box-shadow: 0 0 8px #4dff88; }
+  #help {
+    position: absolute;
+    bottom: 10px; left: 0; right: 0;
+    text-align: center;
+    font-size: 13px;
+    opacity: .6;
+    pointer-events: none;
+    user-select: none;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="800" height="600"></canvas>
+  <div id="hud">
+    Popped: <span id="score">0</span><br>
+    <span class="escapes" id="escapesWrap">Escaped: <span id="escaped">0</span> / 10</span>
+  </div>
+  <div id="status"><span class="dot" id="padDot"></span><span id="padText">Press a button on the controller to connect</span></div>
+  <div id="help">Left Stick — move pointer &nbsp;•&nbsp; ✕ (Cross) — pop bubble &nbsp;•&nbsp; Don't let bubbles escape!</div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = 800, H = 600;
+  const scoreEl = document.getElementById('score');
+  const escapedEl = document.getElementById('escaped');
+  const escapesWrap = document.getElementById('escapesWrap');
+  const padDot = document.getElementById('padDot');
+  const padText = document.getElementById('padText');
+
+  const MAX_ESCAPES = 10;
+
+  // ---------- Pointer ----------
+  const pointer = { x: W / 2, y: H / 2, r: 18, pulse: 0 };
+  const SPEED = 320;
+  const DEADZONE = 0.15;
+
+  // ---------- Game state ----------
+  // states: 'start' | 'playing' | 'gameover'
+  let state = 'start';
+  const bubbles = [];
+  const particles = [];
+  let score = 0;
+  let escaped = 0;
+  let spawnTimer = 0;
+  let elapsed = 0;          // seconds survived
+  let flash = 0;            // red screen flash on escape
+  let gameOverAt = 0;       // timestamp, to avoid instant restart
+
+  const PALETTES = [
+    ['#7fd4ff', '#2a7fff'],
+    ['#ffb3f1', '#c04dff'],
+    ['#9dffd0', '#1fd6a0'],
+    ['#ffe29d', '#ff9d3c'],
+    ['#c9d8ff', '#5a6cff']
+  ];
+
+  function difficulty() {
+    // Rises from 1.0 to ~3.0 over about 2 minutes
+    return 1 + Math.min(2, elapsed / 60);
+  }
+
+  function spawnBubble() {
+    const r = 18 + Math.random() * 30;
+    const pal = PALETTES[(Math.random() * PALETTES.length) | 0];
+    bubbles.push({
+      x: r + Math.random() * (W - 2 * r),
+      y: H + r,
+      r,
+      vx: (Math.random() - 0.5) * 40,
+      vy: -(30 + Math.random() * 60),
+      wobblePhase: Math.random() * Math.PI * 2,
+      wobbleSpeed: 1 + Math.random() * 2,
+      pal
+    });
+  }
+
+  function popBubble(b) {
+    score++;
+    scoreEl.textContent = score;
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 60 + Math.random() * 220;
+      particles.push({
+        x: b.x, y: b.y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        life: 1,
+        decay: 1.5 + Math.random() * 1.5,
+        size: 2 + Math.random() * 4,
+        color: b.pal[0]
+      });
+    }
+    particles.push({ ring: true, x: b.x, y: b.y, r: b.r, life: 1, decay: 3, color: b.pal[0] });
+  }
+
+  function onEscape() {
+    escaped++;
+    escapedEl.textContent = escaped;
+    flash = 1;
+    if (escaped >= MAX_ESCAPES) {
+      state = 'gameover';
+      gameOverAt = performance.now();
+      if (escaped >= 8) escapesWrap.classList.add('warn');
+    }
+  }
+
+  function resetGame() {
+    bubbles.length = 0;
+    particles.length = 0;
+    score = 0;
+    escaped = 0;
+    elapsed = 0;
+    spawnTimer = 0;
+    flash = 0;
+    scoreEl.textContent = '0';
+    escapedEl.textContent = '0';
+    escapesWrap.classList.remove('warn');
+    pointer.x = W / 2;
+    pointer.y = H / 2;
+    state = 'playing';
+  }
+
+  // ---------- Gamepad ----------
+  // Standard gamepad mapping (W3C):
+  //   0 = Cross ✕ (South), 1 = Circle ○ (East), 2 = Square ◻ (West), 3 = Triangle △ (North)
+  const CROSS_BUTTON = 0;
+  let padIndex = null;
+  let crossWasDown = false;
+
+  window.addEventListener('gamepadconnected', e => {
+    padIndex = e.gamepad.index;
+    padDot.classList.add('on');
+    padText.textContent = (e.gamepad.id || 'Controller').slice(0, 40);
+  });
+  window.addEventListener('gamepaddisconnected', () => {
+    padIndex = null;
+    padDot.classList.remove('on');
+    padText.textContent = 'Controller disconnected';
+  });
+
+  function getPad() {
+    if (padIndex === null) return null;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    return pads[padIndex] || null;
+  }
+
+  function applyDeadzone(v) {
+    return Math.abs(v) < DEADZONE ? 0 : v;
+  }
+
+  // ---------- Keyboard fallback ----------
+  const keys = {};
+  window.addEventListener('keydown', e => { keys[e.key] = true; });
+  window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+  // ---------- Update ----------
+  let last = performance.now();
+
+  function update(dt, now) {
+    const pad = getPad();
+    let dx = 0, dy = 0, crossPressed = false;
+
+    if (pad) {
+      const ax = applyDeadzone(pad.axes[0] || 0);
+      const ay = applyDeadzone(pad.axes[1] || 0);
+      dx = ax; dy = ay;
+      crossPressed = !!(pad.buttons[CROSS_BUTTON] && pad.buttons[CROSS_BUTTON].pressed);
+    }
+
+    if (keys['ArrowLeft'] || keys['a']) dx = -1;
+    if (keys['ArrowRight'] || keys['d']) dx = 1;
+    if (keys['ArrowUp'] || keys['w']) dy = -1;
+    if (keys['ArrowDown'] || keys['s']) dy = 1;
+    if (keys[' ']) crossPressed = true;
+
+    const crossEdge = crossPressed && !crossWasDown;
+    crossWasDown = crossPressed;
+
+    // ----- State transitions -----
+    if (state === 'start') {
+      if (crossEdge) resetGame();
+      return;
+    }
+    if (state === 'gameover') {
+      // small delay so the killing press doesn't instantly restart
+      if (crossEdge && now - gameOverAt > 800) resetGame();
+      // keep particles animating on the game-over screen
+      updateParticles(dt);
+      return;
+    }
+
+    // ----- Playing -----
+    elapsed += dt;
+
+    pointer.x += dx * SPEED * dt;
+    pointer.y += dy * SPEED * dt;
+    pointer.x = Math.max(pointer.r, Math.min(W - pointer.r, pointer.x));
+    pointer.y = Math.max(pointer.r, Math.min(H - pointer.r, pointer.y));
+    pointer.pulse += dt * 4;
+
+    if (crossEdge) {
+      for (let i = bubbles.length - 1; i >= 0; i--) {
+        const b = bubbles[i];
+        const ddx = b.x - pointer.x, ddy = b.y - pointer.y;
+        if (ddx * ddx + ddy * ddy <= (b.r + pointer.r) * (b.r + pointer.r)) {
+          popBubble(b);
+          bubbles.splice(i, 1);
+        }
+      }
+    }
+
+    // Spawn — rate also increases with difficulty
+    spawnTimer -= dt;
+    if (spawnTimer <= 0 && bubbles.length < 14) {
+      spawnBubble();
+      spawnTimer = Math.max(0.25, (0.5 + Math.random() * 0.7) / difficulty());
+    }
+
+    // Bubbles
+    const diff = difficulty();
+    for (let i = bubbles.length - 1; i >= 0; i--) {
+      const b = bubbles[i];
+      b.wobblePhase += b.wobbleSpeed * dt;
+      b.x += (b.vx + Math.sin(b.wobblePhase) * 20) * dt;
+      b.y += b.vy * diff * dt;
+      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx); }
+      if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx); }
+      if (b.y < -b.r) {
+        // escaped out the top!
+        bubbles.splice(i, 1);
+        onEscape();
+        if (state !== 'playing') break;
+      }
+    }
+
+    flash = Math.max(0, flash - dt * 2);
+    updateParticles(dt);
+  }
+
+  function updateParticles(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= p.decay * dt;
+      if (p.life <= 0) { particles.splice(i, 1); continue; }
+      if (!p.ring) {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 200 * dt;
+      } else {
+        p.r += 160 * dt;
+      }
+    }
+  }
+
+  // ---------- Draw ----------
+  function drawBackground(now) {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#101c3a');
+    g.addColorStop(0.6, '#0a1228');
+    g.addColorStop(1, '#060a18');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    for (let i = 0; i < 3; i++) {
+      const t = now / 4000 + i * 2.1;
+      const x = W / 2 + Math.sin(t) * 260;
+      const y = H / 2 + Math.cos(t * 0.7) * 180;
+      const rg = ctx.createRadialGradient(x, y, 0, x, y, 220);
+      rg.addColorStop(0, 'rgba(70,120,255,0.06)');
+      rg.addColorStop(1, 'rgba(70,120,255,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // danger zone line at the top
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,80,100,0.35)';
+    ctx.setLineDash([10, 8]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 4);
+    ctx.lineTo(W, 4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBubble(b) {
+    ctx.save();
+    const g = ctx.createRadialGradient(
+      b.x - b.r * 0.35, b.y - b.r * 0.35, b.r * 0.1,
+      b.x, b.y, b.r
+    );
+    g.addColorStop(0, 'rgba(255,255,255,0.55)');
+    g.addColorStop(0.25, b.pal[0] + 'aa');
+    g.addColorStop(1, b.pal[1] + '33');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = b.pal[0];
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 1.5;
+    ctx.shadowColor = b.pal[0];
+    ctx.shadowBlur = 12;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath();
+    ctx.ellipse(b.x - b.r * 0.35, b.y - b.r * 0.4, b.r * 0.18, b.r * 0.1, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPointer() {
+    const pr = pointer.r + Math.sin(pointer.pulse) * 2;
+    ctx.save();
+    const g = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, pr * 2.2);
+    g.addColorStop(0, 'rgba(120,220,255,0.35)');
+    g.addColorStop(1, 'rgba(120,220,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(pointer.x, pointer.y, pr * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#8fe8ff';
+    ctx.lineWidth = 2.5;
+    ctx.shadowColor = '#8fe8ff';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(pointer.x, pointer.y, pr, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(pointer.x - 6, pointer.y);
+    ctx.lineTo(pointer.x + 6, pointer.y);
+    ctx.moveTo(pointer.x, pointer.y - 6);
+    ctx.lineTo(pointer.x, pointer.y + 6);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.life);
+      if (p.ring) {
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 3 * p.life;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 15;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawOverlay(title, lines, titleColor) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(5,8,18,0.75)';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = titleColor;
+    ctx.shadowColor = titleColor;
+    ctx.shadowBlur = 20;
+    ctx.font = 'bold 48px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(title, W / 2, H / 2 - 80);
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#cfe3ff';
+    ctx.font = '22px "Segoe UI", system-ui, sans-serif';
+    lines.forEach((line, i) => {
+      ctx.fillText(line, W / 2, H / 2 - 20 + i * 36);
+    });
+
+    // pulsing prompt
+    ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 300);
+    ctx.fillStyle = '#8fe8ff';
+    ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('Press ✕ to continue', W / 2, H / 2 + 130);
+    ctx.restore();
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    update(dt, now);
+
+    drawBackground(now);
+    for (const b of bubbles) drawBubble(b);
+    drawParticles();
+    if (state === 'playing') drawPointer();
+
+    // red flash when a bubble escapes
+    if (flash > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,40,60,' + (flash * 0.25) + ')';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+
+    if (state === 'start') {
+      drawOverlay('BUBBLE POP', [
+        'Pop bubbles before they escape out the top!',
+        '10 escapes and the game is over.',
+        'Left Stick — move  •  ✕ — pop'
+      ], '#8fe8ff');
+    } else if (state === 'gameover') {
+      const mins = Math.floor(elapsed / 60);
+      const secs = Math.floor(elapsed % 60);
+      drawOverlay('GAME OVER', [
+        'Bubbles popped: ' + score,
+        'Bubbles escaped: ' + escaped + ' / ' + MAX_ESCAPES,
+        'Time survived: ' + mins + ':' + String(secs).padStart(2, '0')
+      ], '#ff5566');
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
