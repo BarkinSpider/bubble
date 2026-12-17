@@ -1,16 +1,9 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script type="module">import { injectIntoGlobalHook } from "/@react-refresh";
-injectIntoGlobalHook(window);
-window.$RefreshReg$ = () => {};
-window.$RefreshSig$ = () => (type) => type;</script>
-
-  <script type="module" src="/@vite/client"></script>
-
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Bubble Pop — PS5 Controller Edition v1.1.0</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Bubble Pop — PS5 Controller Edition v1.2.0</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body {
@@ -34,7 +27,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
     box-shadow: 0 0 60px rgba(80,140,255,.25), inset 0 0 40px rgba(0,0,0,.5);
     overflow: hidden;
   }
-  canvas { display: block; width: 800px; height: 600px; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
   #hud {
     position: absolute;
     top: 12px; left: 16px;
@@ -86,7 +79,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
     <span class="escapes" id="escapesWrap">Escaped: <span id="escaped">0</span> / 10</span>
   </div>
   <div id="status"><span class="dot" id="padDot"></span><span id="padText">Press a button on the controller to connect</span></div>
-  <div id="help">Left Stick / Drag — move pointer &nbsp;•&nbsp; ✕ (Cross) / Tap — pop bubble &nbsp;•&nbsp; Don't let bubbles escape!</div>
+  <div id="help">Mouse / Left Stick / Drag — move pointer &nbsp;•&nbsp; Click / ✕ (Cross) / Tap — pop bubble &nbsp;•&nbsp; Don't let bubbles escape!</div>
 </div>
 
 <script>
@@ -278,6 +271,45 @@ window.$RefreshSig$ = () => (type) => type;</script>
   document.addEventListener('touchend', endTouch, { passive: false });
   document.addEventListener('touchcancel', endTouch, { passive: false });
 
+  // ---------- Mouse ----------
+  // Pointer follows the mouse directly (absolute); click = pop / start / restart.
+  let mouseTap = false;
+
+  function toGameCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) * (W / (rect.width || W)),
+      y: (e.clientY - rect.top) * (H / (rect.height || H))
+    };
+  }
+
+  document.addEventListener('mousemove', e => {
+    if (state !== 'playing') return;
+    const p = toGameCoords(e);
+    pointer.x = Math.max(pointer.r, Math.min(W - pointer.r, p.x));
+    pointer.y = Math.max(pointer.r, Math.min(H - pointer.r, p.y));
+  });
+
+  document.addEventListener('mousedown', e => {
+    e.preventDefault();
+    mouseTap = true;
+  });
+
+  // ---------- Responsive fit (iPhone/Android/iOS toolbar) ----------
+  // Scale the 800x600 stage to fit the viewport, keeping 4:3.
+  const wrap = document.getElementById('wrap');
+  function fitScreen() {
+    const vw = window.innerWidth || W;
+    const vh = window.innerHeight || H;
+    const scale = Math.min(vw / W, vh / H);
+    wrap.style.width = Math.floor(W * scale) + 'px';
+    wrap.style.height = Math.floor(H * scale) + 'px';
+  }
+  window.addEventListener('resize', fitScreen);
+  window.addEventListener('orientationchange', () => setTimeout(fitScreen, 150));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fitScreen);
+  fitScreen();
+
   // ---------- Update ----------
   let last = performance.now();
 
@@ -298,6 +330,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
     if (keys['ArrowDown'] || keys['s']) dy = 1;
     if (keys[' ']) crossPressed = true;
     if (touchTap) { crossPressed = true; touchTap = false; }
+    if (mouseTap) { crossPressed = true; mouseTap = false; }
 
     const crossEdge = crossPressed && !crossWasDown;
     crossWasDown = crossPressed;
@@ -518,7 +551,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
     ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 300);
     ctx.fillStyle = '#8fe8ff';
     ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('Press ✕ or Tap to continue', W / 2, H / 2 + 130);
+    ctx.fillText('Press ✕, Click or Tap to continue', W / 2, H / 2 + 130);
     ctx.restore();
   }
 
@@ -541,11 +574,11 @@ window.$RefreshSig$ = () => (type) => type;</script>
     }
 
     if (state === 'start') {
-      drawOverlay('BUBBLE POP v1.1.0', [
+      drawOverlay('BUBBLE POP v1.2.0', [
         'Pop bubbles before they escape out the top!',
         '10 escapes and the game is over.',
-        'Left Stick / Drag — move  •  ✕ / Tap — pop',
-        'DRAG move · TAP pop'
+        'Mouse / Left Stick / Drag — move  •  Click / ✕ / Tap — pop',
+        'MOUSE move · CLICK pop · DRAG move · TAP pop'
       ], '#8fe8ff');
     } else if (state === 'gameover') {
       const mins = Math.floor(elapsed / 60);
@@ -554,7 +587,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
         'Bubbles popped: ' + score,
         'Bubbles escaped: ' + escaped + ' / ' + MAX_ESCAPES,
         'Time survived: ' + mins + ':' + String(secs).padStart(2, '0'),
-        'DRAG move · TAP pop — tap to restart'
+        'MOUSE / DRAG move · CLICK / TAP pop — click or tap to restart'
       ], '#ff5566');
     }
 
