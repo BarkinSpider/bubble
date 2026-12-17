@@ -9,11 +9,15 @@ window.$RefreshSig$ = () => (type) => type;</script>
   <script type="module" src="/@vite/client"></script>
 
 <meta charset="UTF-8">
-<title>Bubble Pop — PS5 Controller Edition</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Bubble Pop — PS5 Controller Edition v1.1.0</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body {
     height: 100%;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
     background: radial-gradient(ellipse at 50% 30%, #1b2a4a 0%, #0b1020 70%, #05070f 100%);
     display: flex;
     align-items: center;
@@ -30,7 +34,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
     box-shadow: 0 0 60px rgba(80,140,255,.25), inset 0 0 40px rgba(0,0,0,.5);
     overflow: hidden;
   }
-  canvas { display: block; width: 800px; height: 600px; }
+  canvas { display: block; width: 800px; height: 600px; touch-action: none; }
   #hud {
     position: absolute;
     top: 12px; left: 16px;
@@ -82,7 +86,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
     <span class="escapes" id="escapesWrap">Escaped: <span id="escaped">0</span> / 10</span>
   </div>
   <div id="status"><span class="dot" id="padDot"></span><span id="padText">Press a button on the controller to connect</span></div>
-  <div id="help">Left Stick — move pointer &nbsp;•&nbsp; ✕ (Cross) — pop bubble &nbsp;•&nbsp; Don't let bubbles escape!</div>
+  <div id="help">Left Stick / Drag — move pointer &nbsp;•&nbsp; ✕ (Cross) / Tap — pop bubble &nbsp;•&nbsp; Don't let bubbles escape!</div>
 </div>
 
 <script>
@@ -186,6 +190,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
     escapesWrap.classList.remove('warn');
     pointer.x = W / 2;
     pointer.y = H / 2;
+    touchDX = 0; touchDY = 0; touchTap = false;
     state = 'playing';
   }
 
@@ -222,6 +227,57 @@ window.$RefreshSig$ = () => (type) => type;</script>
   window.addEventListener('keydown', e => { keys[e.key] = true; });
   window.addEventListener('keyup', e => { keys[e.key] = false; });
 
+  // ---------- Touch ----------
+  // Drag anywhere = move pointer (relative dx/dy in game units);
+  // quick tap = pop (cross edge); tap on start/gameover = restart.
+  let touchId = null;
+  let touchLastX = 0, touchLastY = 0;
+  let touchStartT = 0, touchMoved = 0;
+  let touchDX = 0, touchDY = 0;   // accumulated drag movement since last frame
+  let touchTap = false;           // tap detected since last frame
+
+  function touchScale() {
+    // convert screen pixels to game units (canvas may be CSS-scaled)
+    return W / (canvas.clientWidth || W);
+  }
+
+  document.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const t = e.changedTouches[0];
+    touchId = t.identifier;
+    touchLastX = t.clientX;
+    touchLastY = t.clientY;
+    touchStartT = performance.now();
+    touchMoved = 0;
+  }, { passive: false });
+
+  document.addEventListener('touchmove', e => {
+    e.preventDefault();
+    const s = touchScale();
+    for (const t of e.changedTouches) {
+      if (t.identifier !== touchId) continue;
+      const mx = t.clientX - touchLastX;
+      const my = t.clientY - touchLastY;
+      touchDX += mx * s;
+      touchDY += my * s;
+      touchMoved += Math.abs(mx) + Math.abs(my);
+      touchLastX = t.clientX;
+      touchLastY = t.clientY;
+    }
+  }, { passive: false });
+
+  function endTouch(e) {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier !== touchId) continue;
+      // quick tap with little movement counts as a pop / restart press
+      if (performance.now() - touchStartT < 250 && touchMoved < 12) touchTap = true;
+      touchId = null;
+    }
+  }
+  document.addEventListener('touchend', endTouch, { passive: false });
+  document.addEventListener('touchcancel', endTouch, { passive: false });
+
   // ---------- Update ----------
   let last = performance.now();
 
@@ -241,16 +297,19 @@ window.$RefreshSig$ = () => (type) => type;</script>
     if (keys['ArrowUp'] || keys['w']) dy = -1;
     if (keys['ArrowDown'] || keys['s']) dy = 1;
     if (keys[' ']) crossPressed = true;
+    if (touchTap) { crossPressed = true; touchTap = false; }
 
     const crossEdge = crossPressed && !crossWasDown;
     crossWasDown = crossPressed;
 
     // ----- State transitions -----
     if (state === 'start') {
+      touchDX = 0; touchDY = 0;
       if (crossEdge) resetGame();
       return;
     }
     if (state === 'gameover') {
+      touchDX = 0; touchDY = 0;
       // small delay so the killing press doesn't instantly restart
       if (crossEdge && now - gameOverAt > 800) resetGame();
       // keep particles animating on the game-over screen
@@ -261,8 +320,9 @@ window.$RefreshSig$ = () => (type) => type;</script>
     // ----- Playing -----
     elapsed += dt;
 
-    pointer.x += dx * SPEED * dt;
-    pointer.y += dy * SPEED * dt;
+    pointer.x += dx * SPEED * dt + touchDX;
+    pointer.y += dy * SPEED * dt + touchDY;
+    touchDX = 0; touchDY = 0;
     pointer.x = Math.max(pointer.r, Math.min(W - pointer.r, pointer.x));
     pointer.y = Math.max(pointer.r, Math.min(H - pointer.r, pointer.y));
     pointer.pulse += dt * 4;
@@ -458,7 +518,7 @@ window.$RefreshSig$ = () => (type) => type;</script>
     ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 300);
     ctx.fillStyle = '#8fe8ff';
     ctx.font = 'bold 20px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('Press ✕ to continue', W / 2, H / 2 + 130);
+    ctx.fillText('Press ✕ or Tap to continue', W / 2, H / 2 + 130);
     ctx.restore();
   }
 
@@ -481,10 +541,11 @@ window.$RefreshSig$ = () => (type) => type;</script>
     }
 
     if (state === 'start') {
-      drawOverlay('BUBBLE POP', [
+      drawOverlay('BUBBLE POP v1.1.0', [
         'Pop bubbles before they escape out the top!',
         '10 escapes and the game is over.',
-        'Left Stick — move  •  ✕ — pop'
+        'Left Stick / Drag — move  •  ✕ / Tap — pop',
+        'DRAG move · TAP pop'
       ], '#8fe8ff');
     } else if (state === 'gameover') {
       const mins = Math.floor(elapsed / 60);
@@ -492,7 +553,8 @@ window.$RefreshSig$ = () => (type) => type;</script>
       drawOverlay('GAME OVER', [
         'Bubbles popped: ' + score,
         'Bubbles escaped: ' + escaped + ' / ' + MAX_ESCAPES,
-        'Time survived: ' + mins + ':' + String(secs).padStart(2, '0')
+        'Time survived: ' + mins + ':' + String(secs).padStart(2, '0'),
+        'DRAG move · TAP pop — tap to restart'
       ], '#ff5566');
     }
 
